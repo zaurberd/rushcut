@@ -1,12 +1,12 @@
 #!/bin/sh
-# Builds Нарезка.app into ~/Applications (or the folder given as $1).
+# Builds Rushcut.app into ~/Applications (or the folder given as $1).
 set -e
 cd "$(dirname "$0")"
 DEST="${1:-$HOME/Applications}"
-APP="$DEST/Нарезка.app"
+APP="$DEST/Rushcut.app"
 swift build -c release
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp .build/release/Narezka "$APP/Contents/MacOS/Narezka"
+cp .build/release/Rushcut "$APP/Contents/MacOS/Rushcut"
 if [ ! -f .build/AppIcon.icns ]; then
   set=.build/AppIcon.iconset; mkdir -p "$set"
   swift tools/icon.swift .build/icon.png
@@ -21,10 +21,10 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-  <key>CFBundleName</key><string>Нарезка</string>
-  <key>CFBundleDisplayName</key><string>Нарезка</string>
-  <key>CFBundleIdentifier</key><string>local.narezka</string>
-  <key>CFBundleExecutable</key><string>Narezka</string>
+  <key>CFBundleName</key><string>Rushcut</string>
+  <key>CFBundleDisplayName</key><string>Rushcut</string>
+  <key>CFBundleIdentifier</key><string>io.github.zaurberd.rushcut</string>
+  <key>CFBundleExecutable</key><string>Rushcut</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>0.1</string>

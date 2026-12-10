@@ -128,7 +128,7 @@ func cutClip(_ clip: Clip, info: MediaInfo, progress: @escaping @Sendable (Doubl
     if hevc && tenBit { args += ["-profile:v", "main10", "-pix_fmt", "p010le"] }
     if !hevc { args += ["-pix_fmt", "yuv420p"] }
     if info.audioCodec == "aac" { args += ["-c:a", "copy"] } else { args += ["-c:a", "aac", "-b:a", "320k"] }
-    let meta: [String: Any] = ["narezka": 1, "source": clip.source, "start": clip.start, "end": clip.end, "note": clip.note]
+    let meta: [String: Any] = ["rushcut": 1, "source": clip.source, "start": clip.start, "end": clip.end, "note": clip.note]
     let comment = (try? JSONSerialization.data(withJSONObject: meta)).map { String(decoding: $0, as: UTF8.self) } ?? ""
     args += ["-metadata", "title=\(clip.note)", "-metadata", "comment=\(comment)",
              "-movflags", "+faststart", part.path]
@@ -152,7 +152,7 @@ func cutClip(_ clip: Clip, info: MediaInfo, progress: @escaping @Sendable (Doubl
 /// and sound, only repacked. Kept in the cache; the cut is still made from the original.
 func playableCopy(of url: URL, info: MediaInfo, progress: @escaping @Sendable (Double) -> Void) async -> URL? {
     let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-        .appendingPathComponent("Narezka", isDirectory: true)
+        .appendingPathComponent("Rushcut", isDirectory: true)
     try? FileManager.default.createDirectory(at: caches, withIntermediateDirectories: true)
     let attrs = try? FileManager.default.attributesOfItem(atPath: url.path)
     let stamp = "\(url.path)|\((attrs?[.size] as? Int) ?? 0)|\((attrs?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0)"

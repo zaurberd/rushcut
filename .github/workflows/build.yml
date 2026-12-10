@@ -1,0 +1,29 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Rushcut.app
+        run: ./build.sh "$PWD/dist"
+      - name: Zip
+        run: cd dist && ditto -c -k --keepParent Rushcut.app Rushcut-macOS.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Rushcut-macOS
+          path: dist/Rushcut-macOS.zip
+      - name: Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$GITHUB_REF_NAME" dist/Rushcut-macOS.zip --clobber || gh release create "$GITHUB_REF_NAME" dist/Rushcut-macOS.zip --generate-notes

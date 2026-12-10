@@ -2,9 +2,9 @@
 import PackageDescription
 
 let package = Package(
-    name: "Narezka",
+    name: "Rushcut",
     platforms: [.macOS(.v14)],
     targets: [
-        .executableTarget(name: "Narezka", path: "Sources/Narezka")
+        .executableTarget(name: "Rushcut", path: "Sources/Rushcut")
     ]
 )

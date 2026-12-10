@@ -49,7 +49,9 @@ struct Job: Identifiable {
     private var cutting = false
     private var lastSave = Date()
     private var thumbTask: Task<Void, Never>?
-    private let defaults = UserDefaults.standard
+    /// RUSHCUT_HOME (checks, screenshots) keeps the settings apart from the real ones.
+    private let defaults = ProcessInfo.processInfo.environment["RUSHCUT_HOME"] != nil
+        ? UserDefaults(suiteName: "rushcut-test")! : UserDefaults.standard
 
     static let videoTypes: Set<String> = ["mp4", "mov", "m4v", "mkv", "avi", "webm", "mts", "m2ts", "ts", "flv"]
 
@@ -382,7 +384,7 @@ struct Job: Identifiable {
         guard !chosen.isEmpty else { message = "Выбери куски в библиотеке (⌘ или Shift + клик)"; return }
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.init(filenameExtension: "fcpxml")!]
-        panel.nameFieldStringValue = "Нарезка \(DateFormatter.localizedString(from: Date(), dateStyle: .short, timeStyle: .none).replacingOccurrences(of: "/", with: "-")).fcpxml"
+        panel.nameFieldStringValue = "Rushcut \(DateFormatter.localizedString(from: Date(), dateStyle: .short, timeStyle: .none).replacingOccurrences(of: "/", with: "-")).fcpxml"
         panel.message = "Потом в DaVinci: File > Import > Timeline"
         if let folder { panel.directoryURL = folder }
         guard panel.runModal() == .OK, let out = panel.url else { return }

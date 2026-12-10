@@ -7,35 +7,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
         let env = ProcessInfo.processInfo.environment
-        // Checks put the window on the MacBook's own display and do not take the focus.
-        if env["NAREZKA_TEST_DISPLAY"] == "built-in" {
+        if let place = env["RUSHCUT_TEST_DISPLAY"] {
+            // Checks: the window goes to the MacBook's own display (or off every screen with
+            // "offscreen"), at a set size, and never takes the focus.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                let screen = NSScreen.screens.first { $0.localizedName.lowercased().contains("built") } ?? NSScreen.screens.last
-                if let screen, let w = NSApp.windows.first {
-                    w.setFrame(screen.visibleFrame.insetBy(dx: 20, dy: 20), display: true)
-                    w.orderFrontRegardless()
-                }
+                guard let w = NSApp.windows.first else { return }
+                let size = env["RUSHCUT_TEST_SIZE"].map { $0.split(separator: "x").compactMap { Double($0) } } ?? []
+                let builtIn = NSScreen.screens.first { $0.localizedName.lowercased().contains("built") }
+                var frame = (builtIn ?? NSScreen.screens[0]).visibleFrame.insetBy(dx: 20, dy: 20)
+                if size.count == 2 { frame.size = CGSize(width: size[0], height: size[1]) }
+                if place == "offscreen" || builtIn == nil { frame.origin = CGPoint(x: -20000, y: -20000) }
+                w.setFrame(frame, display: true)
+                w.orderFrontRegardless()
             }
         } else {
             NSApp.activate(ignoringOtherApps: true)
         }
-        if let file = env["NAREZKA_OPEN"] {
+        if let file = env["RUSHCUT_OPEN"] {
             MainActor.assumeIsolated {
-                let marks = env["NAREZKA_MARKS"].map { $0.split(separator: ",").compactMap { Double($0) } }
+                let marks = env["RUSHCUT_MARKS"].map { $0.split(separator: ",").compactMap { Double($0) } }
                 Store.shared.open(URL(fileURLWithPath: file), at: marks?.first,
                                   marks: marks.flatMap { $0.count == 2 ? ($0[0], $0[1]) : nil })
+                if let tab = env["RUSHCUT_TAB"].flatMap(Int.init) { Store.shared.tab = tab }
+                if let note = env["RUSHCUT_NOTE"] { Store.shared.note = note }
             }
         }
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            MainActor.assumeIsolated {
-                let responder = event.window?.firstResponder
+            nonisolated(unsafe) let event = event
+            let swallow = MainActor.assumeIsolated { () -> Bool in
                 // Typing in a field: keys are letters there. Esc leaves the field.
-                if responder is NSText {
-                    if event.keyCode == 53 { event.window?.makeFirstResponder(nil); return nil }
-                    return event
+                if event.window?.firstResponder is NSText {
+                    if event.keyCode == 53 { event.window?.makeFirstResponder(nil); return true }
+                    return false
                 }
-                return Store.shared.handleKey(event) ? nil : event
+                return Store.shared.handleKey(event)
             }
+            return swallow ? nil : event
         }
     }
 
@@ -51,12 +58,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 
 @main
-struct NarezkaApp: App {
+struct RushcutApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var delegate
     @StateObject private var store = Store.shared
 
     var body: some Scene {
-        WindowGroup("Нарезка") {
+        WindowGroup("Rushcut") {
             ContentView(store: store)
                 .frame(minWidth: 1000, minHeight: 680)
         }

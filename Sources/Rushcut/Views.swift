@@ -143,7 +143,7 @@ struct Jobs: View {
         if !store.jobs.isEmpty {
             VStack(alignment: .leading, spacing: 3) {
                 HStack {
-                    Text("Нарезка").font(.caption).bold()
+                    Text("Очередь").font(.caption).bold()
                     Spacer()
                     if store.jobs.contains(where: { $0.state == .done }) {
                         Button("Убрать готовые") { store.clearFinishedJobs() }.buttonStyle(.link).font(.caption)
