@@ -1,0 +1,434 @@
+import AppKit
+import AVFoundation
+import SwiftUI
+
+/// The playhead, apart from the rest so 30 updates a second redraw only what shows time.
+@MainActor final class Clock: ObservableObject {
+    @Published var now: Double = 0
+    @Published var rate: Float = 0
+}
+
+struct Job: Identifiable {
+    enum State: Equatable { case waiting, running, done, failed(String) }
+    let id = UUID()
+    var clip: Clip
+    var replacing: Bool
+    var progress: Double = 0
+    var state: State = .waiting
+}
+
+@MainActor final class Store: ObservableObject {
+    static let shared = Store()
+
+    let player = AVPlayer()
+    let clock = Clock()
+
+    @Published var source: URL?
+    @Published var info: MediaInfo?
+    @Published var duration: Double = 0
+    @Published var loading: String?
+    @Published var markIn: Double?
+    @Published var markOut: Double?
+    @Published var note = ""
+    @Published var folder: URL?
+    @Published var recentFolders: [URL] = []
+    @Published var browseFolder: URL?
+    @Published var browseFiles: [URL] = []
+    @Published var clips: [Clip] = [] { didSet { LibraryFile.save(clips) } }
+    @Published var jobs: [Job] = []
+    @Published var editing: Clip?
+    @Published var thumbs: [(Double, CGImage)] = []
+    @Published var message: String?
+    @Published var focusNote = false
+    @Published var tab = 0
+    @Published var selection: Set<UUID> = []
+
+    private var infos: [String: MediaInfo] = [:]
+    private var seeking = false
+    private var pendingSeek: Double?
+    private var cutting = false
+    private var lastSave = Date()
+    private var thumbTask: Task<Void, Never>?
+    private let defaults = UserDefaults.standard
+
+    static let videoTypes: Set<String> = ["mp4", "mov", "m4v", "mkv", "avi", "webm", "mts", "m2ts", "ts", "flv"]
+
+    init() {
+        clips = LibraryFile.load()
+        recentFolders = (defaults.stringArray(forKey: "recentFolders") ?? []).map { URL(fileURLWithPath: $0) }
+        folder = recentFolders.first
+        if let b = defaults.string(forKey: "browseFolder") { setBrowse(URL(fileURLWithPath: b)) }
+        player.actionAtItemEnd = .pause
+        player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 30), queue: .main) { [weak self] time in
+            MainActor.assumeIsolated { self?.tick(time.seconds) }
+        }
+    }
+
+    private func tick(_ t: Double) {
+        guard t.isFinite else { return }
+        clock.now = t
+        if clock.rate != player.rate { clock.rate = player.rate }
+        if Date().timeIntervalSince(lastSave) > 3 { savePosition() }
+    }
+
+    var fps: Double { info?.fps ?? 30 }
+
+    // MARK: opening
+
+    func setBrowse(_ dir: URL) {
+        browseFolder = dir
+        defaults.set(dir.path, forKey: "browseFolder")
+        let items = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil,
+                                                                  options: [.skipsHiddenFiles])) ?? []
+        browseFiles = items.filter { Self.videoTypes.contains($0.pathExtension.lowercased()) }
+            .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+    }
+
+    func chooseBrowseFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.prompt = "Открыть"
+        panel.message = "Папка с записями"
+        if panel.runModal() == .OK, let u = panel.url { setBrowse(u) }
+    }
+
+    func chooseFile() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.allowedContentTypes = [.movie, .video, .mpeg4Movie, .quickTimeMovie]
+        panel.allowsOtherFileTypes = true
+        if panel.runModal() == .OK, let u = panel.url { open(u) }
+    }
+
+    func open(_ url: URL, at start: Double? = nil, marks: (Double, Double)? = nil) {
+        if url == source {
+            if let marks { markIn = marks.0; markOut = marks.1 }
+            if let start { seek(start) }
+            return
+        }
+        savePosition()
+        player.pause()
+        player.replaceCurrentItem(with: nil)
+        source = url
+        info = nil
+        duration = 0
+        markIn = marks?.0
+        markOut = marks?.1
+        thumbs = []
+        thumbTask?.cancel()
+        message = nil
+        if url.deletingLastPathComponent() != browseFolder { setBrowse(url.deletingLastPathComponent()) }
+        Task {
+            loading = "Открываю…"
+            let found = await Task.detached { probe(url.path) }.value
+            guard source == url else { return }
+            guard let found else {
+                loading = nil
+                message = FileManager.default.fileExists(atPath: url.path)
+                    ? "Не смог прочитать видео: \(url.lastPathComponent)"
+                    : "Файла нет на месте (диск не подключён?): \(url.path)"
+                return
+            }
+            info = found
+            infos[url.path] = found
+            duration = found.duration
+            var playURL = url
+            let playable = (try? await AVURLAsset(url: url).load(.isPlayable)) ?? false
+            if !playable {
+                loading = "Готовлю запись к просмотру… 0%"
+                let copy = await playableCopy(of: url, info: found) { p in
+                    Task { @MainActor in
+                        if Store.shared.source == url { Store.shared.loading = "Готовлю запись к просмотру… \(Int(p * 100))%" }
+                    }
+                }
+                guard source == url else { return }
+                guard let copy else { loading = nil; message = "Этот файл не открывается даже через ffmpeg"; return }
+                playURL = copy
+            }
+            loading = nil
+            let asset = AVURLAsset(url: playURL)
+            player.replaceCurrentItem(with: AVPlayerItem(asset: asset))
+            let resume = start ?? (marks.map { max(0, $0.0 - 2) }) ?? (positions[url.path] ?? 0)
+            seek(resume < duration - 1 ? resume : 0)
+            makeThumbs(asset, for: url)
+        }
+    }
+
+    private func makeThumbs(_ asset: AVAsset, for url: URL) {
+        let length = duration
+        thumbTask = Task {
+            let gen = AVAssetImageGenerator(asset: asset)
+            gen.maximumSize = CGSize(width: 240, height: 136)
+            gen.appliesPreferredTrackTransform = true
+            gen.requestedTimeToleranceBefore = CMTime(seconds: 20, preferredTimescale: 600)
+            gen.requestedTimeToleranceAfter = CMTime(seconds: 20, preferredTimescale: 600)
+            let n = 60
+            let times = (0..<n).map { CMTime(seconds: (Double($0) + 0.5) * length / Double(n), preferredTimescale: 600) }
+            var got: [(Double, CGImage)] = []
+            for await result in gen.images(for: times) {
+                if Task.isCancelled || source != url { return }
+                if let img = try? result.image {
+                    got.append((result.requestedTime.seconds, img))
+                    if got.count % 10 == 0 || got.count == n { thumbs = got }
+                }
+            }
+            if source == url { thumbs = got }
+        }
+    }
+
+    // MARK: playing
+
+    private var positions: [String: Double] {
+        get { defaults.dictionary(forKey: "positions") as? [String: Double] ?? [:] }
+        set { defaults.set(newValue, forKey: "positions") }
+    }
+
+    func position(of url: URL) -> Double? { positions[url.path] }
+
+    func savePosition() {
+        lastSave = Date()
+        guard let source, duration > 0 else { return }
+        var p = positions
+        p[source.path] = clock.now
+        positions = p
+    }
+
+    func seek(_ t: Double) {
+        let t = min(max(0, t), max(0, duration))
+        clock.now = t
+        if seeking { pendingSeek = t; return }
+        seeking = true
+        player.seek(to: CMTime(seconds: t, preferredTimescale: 6000), toleranceBefore: .zero, toleranceAfter: .zero) { _ in
+            Task { @MainActor in
+                let s = Store.shared
+                s.seeking = false
+                if let next = s.pendingSeek { s.pendingSeek = nil; s.seek(next) }
+            }
+        }
+    }
+
+    func togglePlay() { player.rate == 0 ? player.play() : player.pause(); clock.rate = player.rate }
+
+    /// L: forward, faster each press (1, 2, 4, 8, 16). J: the same backwards.
+    func shuttle(_ dir: Float) {
+        let r = player.rate
+        var next: Float
+        if dir > 0 { next = r <= 0 ? 1 : min(r * 2, 16) } else { next = r >= 0 ? -1 : max(r * 2, -16) }
+        if next < 0, player.currentItem?.canPlayReverse != true {
+            seek(clock.now - 5)
+            return
+        }
+        player.rate = next
+        clock.rate = next
+    }
+
+    func stop() { player.pause(); clock.rate = 0 }
+
+    func step(frames: Int) {
+        player.pause()
+        clock.rate = 0
+        seek(clock.now + Double(frames) / fps)
+    }
+
+    func nudge(_ seconds: Double) { seek(clock.now + seconds) }
+
+    // MARK: marks and cutting
+
+    func setIn() { markIn = clock.now; if let o = markOut, o <= clock.now { markOut = nil } }
+    func setOut() { markOut = clock.now; if let i = markIn, i >= clock.now { markIn = nil } }
+    func clearMarks() { markIn = nil; markOut = nil; if editing != nil { editing = nil; note = "" } }
+
+    var range: (Double, Double)? {
+        guard source != nil else { return nil }
+        let a = markIn ?? 0, b = markOut ?? duration
+        guard markIn != nil || markOut != nil, b - a > 0.05 else { return nil }
+        return (a, b)
+    }
+
+    func chooseFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.prompt = "Сохранять сюда"
+        panel.message = "Куда класть вырезанные куски"
+        if let folder { panel.directoryURL = folder }
+        if panel.runModal() == .OK, let u = panel.url { useFolder(u) }
+    }
+
+    func useFolder(_ u: URL) {
+        folder = u
+        recentFolders.removeAll { $0 == u }
+        recentFolders.insert(u, at: 0)
+        recentFolders = Array(recentFolders.prefix(12))
+        defaults.set(recentFolders.map(\.path), forKey: "recentFolders")
+    }
+
+    /// Return pressed: with marks but no words yet, go type them; otherwise cut.
+    func enter() {
+        guard range != nil else { message = "Поставь начало (I) и конец (O)"; return }
+        if note.trimmingCharacters(in: .whitespaces).isEmpty && editing == nil { focusNote = true } else { cut() }
+    }
+
+    func cut(asNew: Bool = false) {
+        guard let source, let (a, b) = range else { message = "Поставь начало (I) и конец (O)"; return }
+        let replacing = editing != nil && !asNew
+        if folder == nil && !replacing {
+            chooseFolder()
+            if folder == nil { return }
+        }
+        let text = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        var clip: Clip
+        if replacing, let e = editing {
+            clip = e
+            clip.start = a
+            clip.end = b
+            if !text.isEmpty { clip.note = text }
+            if clip.source != source.path { clip.source = source.path }
+        } else {
+            let stem = fileStem(text.isEmpty ? "\(source.deletingPathExtension().lastPathComponent) \(timecode(a, frames: false).replacingOccurrences(of: ":", with: "-"))" : text)
+            clip = Clip(file: freeName(stem, in: folder!).path, source: source.path, start: a, end: b, note: text)
+        }
+        jobs.append(Job(clip: clip, replacing: replacing))
+        message = nil
+        note = ""
+        markIn = nil
+        markOut = nil
+        editing = nil
+        focusNote = false
+        pump()
+    }
+
+    private func freeName(_ stem: String, in dir: URL) -> URL {
+        let taken = Set(jobs.filter { $0.state == .waiting || $0.state == .running }.map(\.clip.file))
+        var n = 1
+        while true {
+            let name = n == 1 ? "\(stem).mp4" : "\(stem) \(n).mp4"
+            let u = dir.appendingPathComponent(name)
+            if !FileManager.default.fileExists(atPath: u.path) && !taken.contains(u.path) { return u }
+            n += 1
+        }
+    }
+
+    private func pump() {
+        guard !cutting, let i = jobs.firstIndex(where: { $0.state == .waiting }) else { return }
+        cutting = true
+        jobs[i].state = .running
+        let job = jobs[i]
+        let id = job.id
+        Task {
+            var info = infos[job.clip.source]
+            if info == nil {
+                info = await Task.detached { probe(job.clip.source) }.value
+                if let info { infos[job.clip.source] = info }
+            }
+            var error: String? = "Исходник не читается: \(job.clip.source)"
+            if let info {
+                error = await cutClip(job.clip, info: info) { p in
+                    Task { @MainActor in Store.shared.setProgress(id, p) }
+                }
+            }
+            if let k = jobs.firstIndex(where: { $0.id == id }) {
+                jobs[k].state = error.map { .failed($0) } ?? .done
+                jobs[k].progress = 1
+            }
+            if error == nil {
+                var clip = job.clip
+                clip.created = Date()
+                if let k = clips.firstIndex(where: { $0.id == clip.id }) { clips[k] = clip } else { clips.insert(clip, at: 0) }
+            }
+            cutting = false
+            pump()
+        }
+    }
+
+    func setProgress(_ id: UUID, _ p: Double) {
+        if let k = jobs.firstIndex(where: { $0.id == id }), jobs[k].state == .running { jobs[k].progress = p }
+    }
+
+    func clearFinishedJobs() { jobs.removeAll { $0.state == .done } }
+
+    // MARK: library
+
+    /// Back to the recording, with the piece's edges as marks: move them and cut again.
+    func reopen(_ clip: Clip) {
+        let url = URL(fileURLWithPath: clip.source)
+        guard FileManager.default.fileExists(atPath: clip.source) else {
+            message = "Исходника нет на месте (диск не подключён?): \(clip.source)"
+            return
+        }
+        editing = clip
+        note = clip.note
+        open(url, at: max(0, clip.start - 2), marks: (clip.start, clip.end))
+    }
+
+    func widen(start: Double = 0, end: Double = 0) {
+        if start != 0 { markIn = max(0, (markIn ?? 0) + start); seek(markIn!) }
+        if end != 0 { markOut = min(duration, (markOut ?? duration) + end); seek(max(0, markOut! - 2)) }
+    }
+
+    func reveal(_ clip: Clip) { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: clip.file)]) }
+
+    func forget(_ ids: Set<UUID>) { clips.removeAll { ids.contains($0.id) }; selection.subtract(ids) }
+
+    func clips(of url: URL?) -> [Clip] {
+        guard let url else { return [] }
+        return clips.filter { $0.source == url.path }
+    }
+
+    /// The chosen pieces (or all of them) as a DaVinci timeline.
+    func exportToResolve(_ chosen: [Clip]) {
+        guard !chosen.isEmpty else { message = "Выбери куски в библиотеке (⌘ или Shift + клик)"; return }
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.init(filenameExtension: "fcpxml")!]
+        panel.nameFieldStringValue = "Нарезка \(DateFormatter.localizedString(from: Date(), dateStyle: .short, timeStyle: .none).replacingOccurrences(of: "/", with: "-")).fcpxml"
+        panel.message = "Потом в DaVinci: File > Import > Timeline"
+        if let folder { panel.directoryURL = folder }
+        guard panel.runModal() == .OK, let out = panel.url else { return }
+        let ordered = chosen.sorted { ($0.source, $0.start) < ($1.source, $1.start) }
+        Task {
+            var known = infos
+            for c in ordered where known[c.source] == nil {
+                if let i = await Task.detached(operation: { probe(c.source) }).value { known[c.source] = i }
+            }
+            let missing = ordered.filter { known[$0.source] == nil }
+            let usable = ordered.filter { known[$0.source] != nil }
+            guard !usable.isEmpty else { message = "Исходники не найдены (диск не подключён?)"; return }
+            let xml = fcpxmlTimeline(usable, name: out.deletingPathExtension().lastPathComponent, infos: known)
+            do {
+                try xml.write(to: out, atomically: true, encoding: .utf8)
+                message = "Готово: \(out.lastPathComponent). В DaVinci: File > Import > Timeline"
+                    + (missing.isEmpty ? "" : ". Без исходника пропущено: \(missing.count)")
+                NSWorkspace.shared.activateFileViewerSelecting([out])
+            } catch {
+                message = "Не смог записать: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    // MARK: keys
+
+    /// Keys by their place on the keyboard, so they work in the Russian layout too.
+    func handleKey(_ e: NSEvent) -> Bool {
+        let mods = e.modifierFlags.intersection([.command, .control, .option, .shift])
+        if mods.contains(.command) || mods.contains(.control) { return false }
+        let shift = mods.contains(.shift)
+        switch e.keyCode {
+        case 49, 40: togglePlay()                               // space, K
+        case 38: shuttle(-1)                                    // J
+        case 37: shuttle(1)                                     // L
+        case 34: if shift { if let i = markIn { seek(i) } } else { setIn() }    // I
+        case 31: if shift { if let o = markOut { seek(o) } } else { setOut() }  // O
+        case 123: if shift { nudge(-1) } else { step(frames: -1) }             // ←
+        case 124: if shift { nudge(1) } else { step(frames: 1) }               // →
+        case 126: nudge(shift ? -60 : -10)                      // ↑
+        case 125: nudge(shift ? 60 : 10)                        // ↓
+        case 36, 76: enter()                                    // Return
+        case 53: clearMarks()                                   // Esc
+        case 3: if source != nil { focusNote = true }           // F: words for the piece
+        default: return false
+        }
+        return true
+    }
+}

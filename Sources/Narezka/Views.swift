@@ -1,0 +1,275 @@
+import AVKit
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct PlayerView: NSViewRepresentable {
+    let player: AVPlayer
+    func makeNSView(context: Context) -> AVPlayerView {
+        let v = AVPlayerView()
+        v.player = player
+        v.controlsStyle = .none
+        v.videoGravity = .resizeAspect
+        return v
+    }
+    func updateNSView(_ v: AVPlayerView, context: Context) {}
+}
+
+struct ContentView: View {
+    @ObservedObject var store: Store
+
+    var body: some View {
+        HSplitView {
+            Sidebar(store: store)
+                .frame(minWidth: 260, idealWidth: 320, maxWidth: 480)
+            Main(store: store)
+                .frame(minWidth: 640)
+        }
+        .onDrop(of: [.fileURL], isTargeted: nil) { items in
+            guard let item = items.first else { return false }
+            _ = item.loadObject(ofClass: URL.self) { url, _ in
+                if let url { Task { @MainActor in Store.shared.open(url) } }
+            }
+            return true
+        }
+    }
+}
+
+struct Main: View {
+    @ObservedObject var store: Store
+    @FocusState private var noteFocused: Bool
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ZStack {
+                Color.black
+                PlayerView(player: store.player)
+                if store.source == nil {
+                    VStack(spacing: 8) {
+                        Text("Перетащи сюда запись или выбери её слева").font(.title3)
+                        Text("⌘O — открыть файл").foregroundStyle(.secondary)
+                    }.foregroundStyle(.white.opacity(0.7))
+                }
+                if let l = store.loading {
+                    Text(l).padding(10).background(.black.opacity(0.7)).cornerRadius(8).foregroundStyle(.white)
+                }
+            }
+            .frame(minHeight: 260)
+
+            VStack(spacing: 6) {
+                Overview(store: store, clock: store.clock).frame(height: 54).cornerRadius(4)
+                Loupe(store: store, clock: store.clock).frame(height: 26).cornerRadius(4)
+                HStack {
+                    TimeLabel(store: store, clock: store.clock)
+                    Spacer()
+                    marks
+                }
+                cutRow
+                if let m = store.message {
+                    HStack {
+                        Text(m).foregroundStyle(.orange).lineLimit(2)
+                        Spacer()
+                        Button("✕") { store.message = nil }.buttonStyle(.plain)
+                    }
+                }
+                Jobs(store: store)
+                Text("Пробел/K — пауза · J/L — назад/вперёд, жми ещё раз — быстрее · ←/→ — кадр, с Shift — секунда · ↑/↓ — 10 с, с Shift — минута · I/O — начало/конец, с Shift — перейти к ним · F — подписать · ⏎ — вырезать · Esc — снять отметки")
+                    .font(.system(size: 10)).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(10)
+        }
+        .onChange(of: store.focusNote) { _, v in if v { noteFocused = true; store.focusNote = false } }
+    }
+
+    private var marks: some View {
+        HStack(spacing: 12) {
+            Button("Начало (I)") { store.setIn() }
+            Text(store.markIn.map { timecode($0, fps: store.fps) } ?? "—").monospaced()
+            Button("Конец (O)") { store.setOut() }
+            Text(store.markOut.map { timecode($0, fps: store.fps) } ?? "—").monospaced()
+            if let (a, b) = store.range {
+                Text(spoken(b - a)).bold().foregroundStyle(.orange)
+            }
+        }
+        .disabled(store.source == nil)
+    }
+
+    private var cutRow: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let e = store.editing {
+                HStack(spacing: 8) {
+                    Text("Раздвигаю «\(e.note.isEmpty ? e.fileName : e.note)»: двигай начало и конец, потом «Заменить»")
+                        .foregroundStyle(.orange)
+                    Spacer()
+                    Button("Начало −5 с") { store.widen(start: -5) }
+                    Button("Конец +5 с") { store.widen(end: 5) }
+                }
+            }
+            HStack(spacing: 8) {
+                TextField("Что за кусок: «погоня на вертолёте», «смешное падение»…", text: $store.note)
+                    .textFieldStyle(.roundedBorder)
+                    .focused($noteFocused)
+                    .onSubmit { store.cut() }
+                folderMenu
+                if store.editing != nil {
+                    Button("Заменить") { store.cut() }.keyboardShortcut(.defaultAction)
+                    Button("Как новый") { store.cut(asNew: true) }
+                    Button("Отмена") { store.clearMarks() }
+                } else {
+                    Button("Вырезать ⏎") { store.cut() }.disabled(store.range == nil)
+                }
+            }
+        }
+    }
+
+    private var folderMenu: some View {
+        Menu {
+            ForEach(store.recentFolders, id: \.self) { u in
+                Button(u.path.replacingOccurrences(of: NSHomeDirectory(), with: "~")) { store.useFolder(u) }
+            }
+            if !store.recentFolders.isEmpty { Divider() }
+            Button("Выбрать папку…") { store.chooseFolder() }
+        } label: {
+            Label(store.folder?.lastPathComponent ?? "Куда сохранять…", systemImage: "folder")
+        }
+        .frame(maxWidth: 220)
+        .help(store.folder?.path ?? "Папка для кусков")
+    }
+}
+
+struct Jobs: View {
+    @ObservedObject var store: Store
+
+    var body: some View {
+        if !store.jobs.isEmpty {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack {
+                    Text("Нарезка").font(.caption).bold()
+                    Spacer()
+                    if store.jobs.contains(where: { $0.state == .done }) {
+                        Button("Убрать готовые") { store.clearFinishedJobs() }.buttonStyle(.link).font(.caption)
+                    }
+                }
+                ForEach(store.jobs.suffix(5)) { j in
+                    HStack(spacing: 8) {
+                        Text(j.clip.fileName).lineLimit(1).font(.caption)
+                        Spacer()
+                        switch j.state {
+                        case .waiting: Text("ждёт").font(.caption).foregroundStyle(.secondary)
+                        case .running: ProgressView(value: j.progress).frame(width: 120)
+                        case .done: Text("готово").font(.caption).foregroundStyle(.green)
+                        case .failed(let e): Text(e).font(.caption).foregroundStyle(.red).lineLimit(2).help(e)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+struct Sidebar: View {
+    @ObservedObject var store: Store
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Picker("", selection: $store.tab) {
+                Text("Записи").tag(0)
+                Text("Куски (\(store.clips.count))").tag(1)
+            }
+            .pickerStyle(.segmented).labelsHidden().padding(8)
+            if store.tab == 0 { Sources(store: store) } else { Library(store: store) }
+        }
+    }
+}
+
+struct Sources: View {
+    @ObservedObject var store: Store
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text(store.browseFolder?.lastPathComponent ?? "Папка не выбрана").bold().lineLimit(1)
+                Spacer()
+                Button("Папка…") { store.chooseBrowseFolder() }
+            }.padding(.horizontal, 8).padding(.bottom, 6)
+            List(store.browseFiles, id: \.self) { u in
+                let count = store.clips(of: u).count
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(u.deletingPathExtension().lastPathComponent)
+                        .fontWeight(u == store.source ? .bold : .regular)
+                    HStack(spacing: 8) {
+                        if count > 0 { Text("кусков: \(count)").foregroundStyle(.blue) }
+                        if let p = store.position(of: u), p > 1 { Text("остановился на \(timecode(p, frames: false))") }
+                    }.font(.caption).foregroundStyle(.secondary)
+                }
+                .contentShape(Rectangle())
+                .onTapGesture { store.open(u) }
+                .listRowBackground(u == store.source ? Color.accentColor.opacity(0.2) : Color.clear)
+            }
+        }
+    }
+}
+
+struct Library: View {
+    @ObservedObject var store: Store
+    @State private var query = ""
+
+    var shown: [Clip] {
+        let q = query.lowercased().split(separator: " ")
+        guard !q.isEmpty else { return store.clips }
+        return store.clips.filter { c in
+            let hay = (c.note + " " + c.fileName + " " + c.folderName + " " + c.sourceName).lowercased()
+            return q.allSatisfy { hay.contains($0) }
+        }
+    }
+
+    var body: some View {
+        VStack(spacing: 6) {
+            TextField("Поиск по кускам", text: $query).textFieldStyle(.roundedBorder).padding(.horizontal, 8)
+            List(shown, selection: $store.selection) { c in
+                ClipRow(clip: c)
+                    .contextMenu {
+                        Button("Раздвинуть (открыть в исходнике)") { store.reopen(c) }
+                        Button("Показать в Finder") { store.reveal(c) }
+                        Button("В DaVinci (выбранные)") { store.exportToResolve(chosen(c)) }
+                        Divider()
+                        Button("Убрать из списка (файл останется)") { store.forget(store.selection.contains(c.id) ? store.selection : [c.id]) }
+                    }
+                    .tag(c.id)
+            }
+            .contextMenu(forSelectionType: UUID.self) { _ in } primaryAction: { ids in
+                if let id = ids.first, let c = store.clips.first(where: { $0.id == id }) { store.reopen(c) }
+            }
+            HStack {
+                Button("В DaVinci") {
+                    store.exportToResolve(store.selection.isEmpty ? shown : store.clips.filter { store.selection.contains($0.id) })
+                }
+                .help("Таймлайн для DaVinci: куски ссылаются на целые записи, края можно тянуть")
+                Spacer()
+                Text(store.selection.isEmpty ? "все \(shown.count)" : "выбрано \(store.selection.count)")
+                    .font(.caption).foregroundStyle(.secondary)
+            }.padding(8)
+        }
+    }
+
+    private func chosen(_ c: Clip) -> [Clip] {
+        store.selection.contains(c.id) ? store.clips.filter { store.selection.contains($0.id) } : [c]
+    }
+}
+
+struct ClipRow: View {
+    let clip: Clip
+
+    var body: some View {
+        let here = FileManager.default.fileExists(atPath: clip.file)
+        VStack(alignment: .leading, spacing: 2) {
+            Text(clip.note.isEmpty ? clip.fileName : clip.note).lineLimit(2)
+                .foregroundStyle(here ? .primary : .secondary)
+            Text("\(spoken(clip.length)) · \(clip.sourceName) \(timecode(clip.start, frames: false))–\(timecode(clip.end, frames: false))")
+                .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            Text("📁 \(clip.folderName)" + (here ? "" : " · файла нет"))
+                .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+        }
+        .padding(.vertical, 2)
+        .help(clip.file)
+    }
+}
