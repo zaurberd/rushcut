@@ -201,12 +201,11 @@ struct Sources: View {
             }.padding(.horizontal, 8).padding(.bottom, 6)
             List(store.browseFiles, id: \.self) { u in
                 let count = store.clips(of: u).count
-                VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 8) {
                     Text(u.deletingPathExtension().lastPathComponent)
                         .fontWeight(u == store.source ? .bold : .regular)
-                    HStack(spacing: 8) {
-                        if count > 0 { Text("кусков: \(count)").foregroundStyle(.blue) }
-                    }.font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    if count > 0 { Text("(кусков: \(count))").font(.caption).foregroundStyle(.blue) }
                 }
                 .contentShape(Rectangle())
                 .onTapGesture { store.open(u) }
