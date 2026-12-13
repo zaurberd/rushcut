@@ -282,6 +282,8 @@ struct Job: Identifiable {
         markOut = nil
         editing = nil
         focusNote = false
+        // Out of the note field, so Space, J/L and I/O drive the player again at once.
+        NSApp.keyWindow?.makeFirstResponder(nil)
         pump()
     }
 
