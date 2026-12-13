@@ -59,6 +59,7 @@ struct Job: Identifiable {
         defaults.removeObject(forKey: "positions")
         recentFolders = (defaults.stringArray(forKey: "recentFolders") ?? []).map { URL(fileURLWithPath: $0) }
         folder = recentFolders.first
+        refreshNames()
         if let b = defaults.string(forKey: "browseFolder") { setBrowse(URL(fileURLWithPath: b)) }
         player.actionAtItemEnd = .pause
         player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 30), queue: .main) { [weak self] time in
@@ -218,6 +219,59 @@ struct Job: Identifiable {
 
     func nudge(_ seconds: Double) { seek(clock.now + seconds) }
 
+    // MARK: name suggestions
+
+    struct Name { let stem: String; let date: Date }
+    /// File names in the target folder (and pieces still in the queue), newest first.
+    private(set) var folderNames: [Name] = []
+
+    func refreshNames() {
+        var names: [Name] = []
+        if let folder {
+            let items = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey],
+                                                                       options: [.skipsHiddenFiles])) ?? []
+            for u in items where Self.videoTypes.contains(u.pathExtension.lowercased()) {
+                let d = (try? u.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                names.append(Name(stem: u.deletingPathExtension().lastPathComponent, date: d))
+            }
+        }
+        for j in jobs where j.state == .waiting || j.state == .running {
+            names.append(Name(stem: (j.clip.fileName as NSString).deletingPathExtension, date: Date()))
+        }
+        folderNames = names.sorted { $0.date > $1.date }
+        objectWillChange.send()
+    }
+
+    /// "Mandy 3" -> ("Mandy", 3); "Golf" -> ("Golf", nil).
+    private static func split(_ stem: String) -> (String, Int?) {
+        if let r = stem.range(of: #"\s+(\d+)$"#, options: .regularExpression),
+           let n = Int(stem[r].trimmingCharacters(in: .whitespaces)) {
+            return (String(stem[..<r.lowerBound]), n)
+        }
+        return (stem, nil)
+    }
+
+    /// What Tab puts into the note: the name in the folder that starts with what is typed
+    /// (the newest one), with the next free number. Empty note: the newest name, next number.
+    func suggestion(for typed: String) -> String? {
+        let t = typed.trimmingCharacters(in: .whitespaces).lowercased()
+        if typed.range(of: #"\d$"#, options: .regularExpression) != nil { return nil }
+        var bases: [String: (Int, Date)] = [:]   // lowercased base -> (highest number, newest date)
+        var spelled: [String: String] = [:]
+        for n in folderNames {
+            let (base, num) = Self.split(n.stem)
+            let k = base.lowercased()
+            let old = bases[k]
+            bases[k] = (max(old?.0 ?? 0, num ?? 1), max(old?.1 ?? .distantPast, n.date))
+            if spelled[k] == nil { spelled[k] = base }
+        }
+        let pick = bases.filter { t.isEmpty || ($0.key.hasPrefix(t) && $0.key.count >= t.count) }
+            .max { $0.value.1 < $1.value.1 }
+        guard let (k, v) = pick, let base = spelled[k] else { return nil }
+        let full = "\(base) \(v.0 + 1)"
+        return full.lowercased() == typed.lowercased() ? nil : full
+    }
+
     // MARK: marks and cutting
 
     func setIn() { markIn = clock.now; if let o = markOut, o <= clock.now { markOut = nil } }
@@ -252,6 +306,7 @@ struct Job: Identifiable {
 
     func useFolder(_ u: URL) {
         folder = u
+        refreshNames()
         recentFolders.removeAll { $0 == u }
         recentFolders.insert(u, at: 0)
         recentFolders = Array(recentFolders.prefix(12))
@@ -284,6 +339,7 @@ struct Job: Identifiable {
             clip = Clip(file: freeName(stem, in: folder!).path, source: source.path, start: a, end: b, note: text)
         }
         jobs.append(Job(clip: clip, replacing: replacing))
+        refreshNames()
         message = nil
         note = ""
         markIn = nil
@@ -339,6 +395,7 @@ struct Job: Identifiable {
             if let k = jobs.firstIndex(where: { $0.id == id }) {
                 if let error, !Running.wasStopped(id) { jobs[k].state = .failed(error) } else { jobs.remove(at: k) }
             }
+            refreshNames()
             if error == nil && !Running.wasStopped(id) {
                 clip.fastCopy = false
                 clip.created = Date()

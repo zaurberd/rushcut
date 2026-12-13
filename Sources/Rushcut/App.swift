@@ -54,6 +54,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 // Typing in a field: keys are letters there. Esc leaves the field.
                 if event.window?.firstResponder is NSText {
                     if event.keyCode == 53 { event.window?.makeFirstResponder(nil); return true }
+                    // Tab in the note: take the grey name.
+                    if event.keyCode == 48, event.modifierFlags.intersection([.shift, .command, .option, .control]).isEmpty,
+                       let editor = event.window?.firstResponder as? NSTextView, editor.string == Store.shared.note,
+                       let hint = Store.shared.suggestion(for: editor.string) {
+                        editor.insertText(hint, replacementRange: NSRange(location: 0, length: (editor.string as NSString).length))
+                        return true
+                    }
                     return false
                 }
                 return Store.shared.handleKey(event)

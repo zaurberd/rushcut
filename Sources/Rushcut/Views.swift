@@ -104,10 +104,7 @@ struct Main: View {
                 }
             }
             HStack(spacing: 8) {
-                TextField("Что за кусок: «погоня на вертолёте», «смешное падение»…", text: $store.note)
-                    .textFieldStyle(.roundedBorder)
-                    .focused($noteFocused)
-                    .onSubmit { store.cut() }
+                noteField
                 folderMenu
                 if store.editing != nil {
                     Button("Заменить") { store.cut() }.keyboardShortcut(.defaultAction)
@@ -118,6 +115,33 @@ struct Main: View {
                 }
             }
         }
+    }
+
+    /// The note, with the name Tab would put in shown grey: after what is typed, or alone when empty.
+    private var noteField: some View {
+        let hint = store.suggestion(for: store.note)
+        return ZStack(alignment: .leading) {
+            if let hint {
+                Group {
+                    if store.note.isEmpty {
+                        Text(hint).foregroundColor(.secondary) + Text("   Tab — подставить").foregroundColor(.secondary.opacity(0.6))
+                    } else {
+                        Text(store.note).foregroundColor(.clear)
+                            + Text(String(hint.dropFirst(store.note.count))).foregroundColor(.secondary)
+                            + Text("   Tab").foregroundColor(.secondary.opacity(0.6))
+                    }
+                }
+                .lineLimit(1).allowsHitTesting(false)
+            }
+            TextField(hint == nil ? "Что за кусок: «погоня на вертолёте», «смешное падение»…" : "", text: $store.note)
+                .textFieldStyle(.plain)
+                .focused($noteFocused)
+                .onSubmit { store.cut() }
+        }
+        .padding(.horizontal, 6).padding(.vertical, 4)
+        .background(RoundedRectangle(cornerRadius: 5).fill(Color(nsColor: .textBackgroundColor)))
+        .overlay(RoundedRectangle(cornerRadius: 5).stroke(noteFocused ? Color.accentColor : Color.secondary.opacity(0.3),
+                                                          lineWidth: noteFocused ? 2 : 1))
     }
 
     private var folderMenu: some View {
