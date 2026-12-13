@@ -231,6 +231,14 @@ struct Job: Identifiable {
         return (a, b)
     }
 
+    /// What the timeline highlights: with one mark set, from it to the end (or from the start to it),
+    /// so a mark is always seen where it went. Cutting still needs both (`range`).
+    var shownRange: (Double, Double)? {
+        guard source != nil, markIn != nil || markOut != nil else { return nil }
+        let a = markIn ?? 0, b = markOut ?? duration
+        return b - a > 0.05 ? (a, b) : nil
+    }
+
     func chooseFolder() {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true

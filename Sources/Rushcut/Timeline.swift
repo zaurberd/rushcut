@@ -34,7 +34,7 @@ struct Overview: View {
                     let r = CGRect(x: j.clip.start / len * w, y: h - 8, width: max(2, j.clip.length / len * w), height: 8)
                     ctx.fill(Path(r), with: .color(clipColor.opacity(0.5)))
                 }
-                if let (a, b) = store.range {
+                if let (a, b) = store.shownRange {
                     let r = CGRect(x: a / len * w, y: 0, width: max(2, (b - a) / len * w), height: h)
                     ctx.fill(Path(r), with: .color(rangeColor.opacity(0.28)))
                     ctx.stroke(Path(r), with: .color(rangeColor), lineWidth: 2)
@@ -68,7 +68,7 @@ struct Loupe: View {
                     let r = CGRect(x: (c.start - start) * px, y: 0, width: c.length * px, height: h)
                     ctx.fill(Path(r), with: .color(clipColor.opacity(0.35)))
                 }
-                if let (a, b) = store.range {
+                if let (a, b) = store.shownRange {
                     let r = CGRect(x: (a - start) * px, y: 0, width: (b - a) * px, height: h)
                     ctx.fill(Path(r), with: .color(rangeColor.opacity(0.3)))
                     if store.markIn != nil {
