@@ -3,6 +3,7 @@ import SwiftUI
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var monitor: Any?
+    private var clickMonitor: Any?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
@@ -34,6 +35,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 2) { MainActor.assumeIsolated { Store.shared.cut() } }
                 }
             }
+        }
+        // A click anywhere outside the note field takes the cursor out of it, so the keys drive the player.
+        clickMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { event in
+            nonisolated(unsafe) let event = event
+            MainActor.assumeIsolated {
+                guard let window = event.window, let editor = window.firstResponder as? NSTextView,
+                      let field = editor.delegate as? NSView else { return }
+                let hit = window.contentView?.hitTest(window.contentView!.convert(event.locationInWindow, from: nil))
+                if let hit, hit === field || hit === editor || hit.isDescendant(of: field) { return }
+                window.makeFirstResponder(nil)
+            }
+            return event
         }
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             nonisolated(unsafe) let event = event
