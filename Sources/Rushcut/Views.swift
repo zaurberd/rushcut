@@ -198,7 +198,6 @@ struct Sources: View {
                         .fontWeight(u == store.source ? .bold : .regular)
                     HStack(spacing: 8) {
                         if count > 0 { Text("кусков: \(count)").foregroundStyle(.blue) }
-                        if let p = store.position(of: u), p > 1 { Text("остановился на \(timecode(p, frames: false))") }
                     }.font(.caption).foregroundStyle(.secondary)
                 }
                 .contentShape(Rectangle())

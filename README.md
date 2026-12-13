@@ -39,7 +39,7 @@ project one by one is slow. Rushcut turns it into four keys: **I**, **O**, a few
   (`File > Import > Timeline`).
 - **Any container** — files the Mac player can't open (e.g. `.mkv` from OBS) are repacked into a
   cached copy for viewing; cuts are always made from the original.
-- **Remembers where you stopped** in every recording; shows how many pieces each one already gave.
+- Shows **how many pieces** each recording already gave.
 - Keys work by their **position on the keyboard**, so non-Latin layouts work too.
 
 > The interface is in Russian for now.

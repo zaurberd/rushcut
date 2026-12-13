@@ -47,7 +47,6 @@ struct Job: Identifiable {
     private var seeking = false
     private var pendingSeek: Double?
     private var cutting = false
-    private var lastSave = Date()
     private var thumbTask: Task<Void, Never>?
     /// RUSHCUT_HOME (checks, screenshots) keeps the settings apart from the real ones.
     private let defaults = ProcessInfo.processInfo.environment["RUSHCUT_HOME"] != nil
@@ -57,6 +56,7 @@ struct Job: Identifiable {
 
     init() {
         clips = LibraryFile.load()
+        defaults.removeObject(forKey: "positions")
         recentFolders = (defaults.stringArray(forKey: "recentFolders") ?? []).map { URL(fileURLWithPath: $0) }
         folder = recentFolders.first
         if let b = defaults.string(forKey: "browseFolder") { setBrowse(URL(fileURLWithPath: b)) }
@@ -70,7 +70,6 @@ struct Job: Identifiable {
         guard t.isFinite else { return }
         clock.now = t
         if clock.rate != player.rate { clock.rate = player.rate }
-        if Date().timeIntervalSince(lastSave) > 3 { savePosition() }
     }
 
     var fps: Double { info?.fps ?? 30 }
@@ -109,7 +108,6 @@ struct Job: Identifiable {
             if let start { seek(start) }
             return
         }
-        savePosition()
         player.pause()
         player.replaceCurrentItem(with: nil)
         source = url
@@ -151,7 +149,7 @@ struct Job: Identifiable {
             loading = nil
             let asset = AVURLAsset(url: playURL)
             player.replaceCurrentItem(with: AVPlayerItem(asset: asset))
-            let resume = start ?? (marks.map { max(0, $0.0 - 2) }) ?? (positions[url.path] ?? 0)
+            let resume = start ?? (marks.map { max(0, $0.0 - 2) }) ?? 0
             seek(resume < duration - 1 ? resume : 0)
             makeThumbs(asset, for: url)
         }
@@ -180,21 +178,6 @@ struct Job: Identifiable {
     }
 
     // MARK: playing
-
-    private var positions: [String: Double] {
-        get { defaults.dictionary(forKey: "positions") as? [String: Double] ?? [:] }
-        set { defaults.set(newValue, forKey: "positions") }
-    }
-
-    func position(of url: URL) -> Double? { positions[url.path] }
-
-    func savePosition() {
-        lastSave = Date()
-        guard let source, duration > 0 else { return }
-        var p = positions
-        p[source.path] = clock.now
-        positions = p
-    }
 
     func seek(_ t: Double) {
         let t = min(max(0, t), max(0, duration))

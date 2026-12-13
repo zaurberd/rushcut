@@ -50,10 +50,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let u = urls.first { MainActor.assumeIsolated { Store.shared.open(u) } }
     }
 
-    func applicationWillTerminate(_ notification: Notification) {
-        MainActor.assumeIsolated { Store.shared.savePosition() }
-    }
-
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 }
 
