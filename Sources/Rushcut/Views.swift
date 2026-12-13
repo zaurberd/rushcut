@@ -148,15 +148,15 @@ struct Queue: View {
                         HStack(spacing: 6) {
                             Text(j.clip.note.isEmpty ? j.clip.fileName : j.clip.note).lineLimit(1)
                             Spacer()
+                            Text(spoken(j.clip.length)).font(.caption).monospacedDigit()
+                                .foregroundStyle(j.clip.length > 600 ? .orange : .secondary)
                             switch j.state {
                             case .waiting: Text("ждёт").font(.caption).foregroundStyle(.secondary)
                             case .running: Text("\(Int(j.progress * 100))%").font(.caption).monospacedDigit()
                             default: EmptyView()
                             }
-                            if j.state != .running {
-                                Button("✕") { store.dismissJob(j.id) }.buttonStyle(.plain).foregroundStyle(.secondary)
-                                    .help("Убрать из очереди")
-                            }
+                            Button("✕") { store.dismissJob(j.id) }.buttonStyle(.plain).foregroundStyle(.secondary)
+                                .help(j.state == .running ? "Остановить резку" : "Убрать из очереди")
                         }
                         if j.state == .running { ProgressView(value: j.progress) }
                         if case .failed(let e) = j.state {
@@ -269,9 +269,13 @@ struct ClipRow: View {
     var body: some View {
         let here = FileManager.default.fileExists(atPath: clip.file)
         VStack(alignment: .leading, spacing: 2) {
-            Text(clip.note.isEmpty ? clip.fileName : clip.note).lineLimit(2)
-                .foregroundStyle(here ? .primary : .secondary)
-            Text("\(spoken(clip.length)) · \(clip.sourceName) \(timecode(clip.start, frames: false))–\(timecode(clip.end, frames: false))")
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(clip.note.isEmpty ? clip.fileName : clip.note).lineLimit(2)
+                    .foregroundStyle(here ? .primary : .secondary)
+                Spacer()
+                Text(spoken(clip.length)).font(.callout).monospacedDigit().foregroundStyle(.blue)
+            }
+            Text("\(clip.sourceName) \(timecode(clip.start, frames: false))–\(timecode(clip.end, frames: false))")
                 .font(.caption).foregroundStyle(.secondary).lineLimit(1)
             Text("📁 \(clip.folderName)" + (here ? "" : " · файла нет"))
                 .font(.caption2).foregroundStyle(.secondary).lineLimit(1)

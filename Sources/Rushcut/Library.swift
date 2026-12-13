@@ -9,6 +9,10 @@ struct Clip: Codable, Identifiable, Hashable, Sendable {
     var end: Double
     var note: String
     var created = Date()
+    /// Set while cutting: the start sits on a keyframe, so the picture can be copied as it is.
+    var fastCopy = false
+
+    enum CodingKeys: String, CodingKey { case id, file, source, start, end, note, created }
 
     var length: Double { end - start }
     var fileName: String { (file as NSString).lastPathComponent }
@@ -58,7 +62,8 @@ func timecode(_ t: Double, fps: Double = 30, frames: Bool = true) -> String {
 func spoken(_ t: Double) -> String {
     let s = Int(t.rounded())
     if s < 60 { return t < 10 ? String(format: "%.1f с", t) : "\(s) с" }
-    return "\(s / 60) мин \(String(format: "%02d", s % 60)) с"
+    if s < 3600 { return "\(s / 60) мин \(String(format: "%02d", s % 60)) с" }
+    return "\(s / 3600) ч \(String(format: "%02d", s / 60 % 60)) мин"
 }
 
 /// A file name out of what the piece is: no slashes or colons, not too long.

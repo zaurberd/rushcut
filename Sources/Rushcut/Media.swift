@@ -72,6 +72,45 @@ func probe(_ path: String) -> MediaInfo? {
     return sawVideo ? m : nil
 }
 
+/// The last keyframe at or before `t`: a piece copied without re-encoding has to start on one.
+/// Game recordings have one every second or two.
+func keyframe(atOrBefore t: Double, in path: String) -> Double? {
+    guard let ffprobe = Tools.ffprobe else { return nil }
+    let p = Process()
+    p.executableURL = URL(fileURLWithPath: ffprobe)
+    p.arguments = ["-v", "error", "-select_streams", "v:0", "-skip_frame", "nokey",
+                   "-read_intervals", String(format: "%.3f%%%.3f", max(0, t - 12), t + 0.05),
+                   "-show_entries", "frame=pts_time,best_effort_timestamp_time", "-of", "csv=p=0", path]
+    let pipe = Pipe()
+    p.standardOutput = pipe
+    p.standardError = FileHandle.nullDevice
+    do { try p.run() } catch { return nil }
+    let data = pipe.fileHandleForReading.readDataToEndOfFile()
+    p.waitUntilExit()
+    let times = String(decoding: data, as: UTF8.self).split(whereSeparator: \.isNewline)
+        .compactMap { $0.split(separator: ",").lazy.compactMap { Double($0) }.first }
+    return times.filter { $0 <= t + 0.001 }.max()
+}
+
+/// ffmpeg runs that are going now, so quitting the app stops them too.
+/// Each run carries the job it works for, so one piece's cut can be stopped alone.
+enum Running {
+    @TaskLocal static var job: UUID?
+    nonisolated(unsafe) private static var list: [(Process, UUID?)] = []
+    nonisolated(unsafe) private static var stopped: Set<UUID> = []
+    private static let lock = NSLock()
+    static func add(_ p: Process) { lock.lock(); list.append((p, job)); lock.unlock() }
+    static func remove(_ p: Process) { lock.lock(); list.removeAll { $0.0 === p }; lock.unlock() }
+    static func stopAll() { lock.lock(); list.forEach { $0.0.terminate() }; lock.unlock() }
+    static func stop(_ id: UUID) {
+        lock.lock(); stopped.insert(id); list.filter { $0.1 == id }.forEach { $0.0.terminate() }; lock.unlock()
+    }
+    static func wasStopped(_ id: UUID?) -> Bool {
+        guard let id else { return false }
+        lock.lock(); defer { lock.unlock() }; return stopped.contains(id)
+    }
+}
+
 /// Runs ffmpeg with `-progress`, reporting how far it got (0...1) over `length` seconds of output.
 /// Returns nil on success, or the error text.
 func runFFmpeg(_ args: [String], length: Double, progress: @escaping @Sendable (Double) -> Void) async -> String? {
@@ -88,6 +127,8 @@ func runFFmpeg(_ args: [String], length: Double, progress: @escaping @Sendable (
         if !d.isEmpty { errText.add(String(decoding: d, as: UTF8.self)) }
     }
     do { try p.run() } catch { return "ffmpeg не запустился: \(error.localizedDescription)" }
+    Running.add(p)
+    defer { Running.remove(p) }
     do {
         for try await line in out.fileHandleForReading.bytes.lines {
             if line.hasPrefix("out_time_us="), let us = Double(line.dropFirst(12)), length > 0 {
@@ -117,6 +158,27 @@ func cutClip(_ clip: Clip, info: MediaInfo, progress: @escaping @Sendable (Doubl
     let dir = out.deletingLastPathComponent()
     try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     let part = dir.appendingPathComponent("." + out.deletingPathExtension().lastPathComponent + ".part.mp4")
+    let meta: [String: Any] = ["rushcut": 1, "source": clip.source, "start": clip.start, "end": clip.end, "note": clip.note]
+    let comment = (try? JSONSerialization.data(withJSONObject: meta)).map { String(decoding: $0, as: UTF8.self) } ?? ""
+    let tags = ["-metadata", "title=\(clip.note)", "-metadata", "comment=\(comment)", "-movflags", "+faststart", part.path]
+    let audio = info.audioCodec == "aac" ? ["-c:a", "copy"] : ["-c:a", "aac", "-b:a", "320k"]
+
+    // Fast way: the picture is copied as it is, from the keyframe the piece starts on (the store
+    // put the start there). Seconds, not minutes, and not a pixel changes.
+    if clip.fastCopy {
+        var args = ["-ss", String(format: "%.4f", clip.start + 0.001), "-i", clip.source,
+                    "-t", String(format: "%.4f", clip.end - clip.start),
+                    "-map", "0:v:0", "-map", "0:a?", "-map_metadata", "-1", "-c:v", "copy"]
+        if info.videoCodec == "hevc" { args += ["-tag:v", "hvc1"] }
+        args += audio + ["-avoid_negative_ts", "make_zero"] + tags
+        if await runFFmpeg(args, length: clip.end - clip.start, progress: progress) == nil {
+            return finish(part, out)
+        }
+        try? FileManager.default.removeItem(at: part)
+        if Running.wasStopped(Running.job) { return "остановлено" }
+    }
+
+    // Slow way, frame-exact: the picture is encoded again.
     let hevc = info.videoCodec == "hevc"
     let tenBit = info.pixFmt.contains("10")
     let rate = max(info.videoBitrate * 13 / 10, 8_000_000)
@@ -127,15 +189,15 @@ func cutClip(_ clip: Clip, info: MediaInfo, progress: @escaping @Sendable (Doubl
                 "-b:v", String(rate), "-tag:v", hevc ? "hvc1" : "avc1"]
     if hevc && tenBit { args += ["-profile:v", "main10", "-pix_fmt", "p010le"] }
     if !hevc { args += ["-pix_fmt", "yuv420p"] }
-    if info.audioCodec == "aac" { args += ["-c:a", "copy"] } else { args += ["-c:a", "aac", "-b:a", "320k"] }
-    let meta: [String: Any] = ["rushcut": 1, "source": clip.source, "start": clip.start, "end": clip.end, "note": clip.note]
-    let comment = (try? JSONSerialization.data(withJSONObject: meta)).map { String(decoding: $0, as: UTF8.self) } ?? ""
-    args += ["-metadata", "title=\(clip.note)", "-metadata", "comment=\(comment)",
-             "-movflags", "+faststart", part.path]
+    args += audio + tags
     if let error = await runFFmpeg(args, length: clip.end - clip.start, progress: progress) {
         try? FileManager.default.removeItem(at: part)
         return error
     }
+    return finish(part, out)
+}
+
+private func finish(_ part: URL, _ out: URL) -> String? {
     do {
         if FileManager.default.fileExists(atPath: out.path) {
             _ = try FileManager.default.replaceItemAt(out, withItemAt: part)

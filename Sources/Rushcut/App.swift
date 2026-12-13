@@ -53,6 +53,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let u = urls.first { MainActor.assumeIsolated { Store.shared.open(u) } }
     }
 
+    func applicationWillTerminate(_ notification: Notification) { Running.stopAll() }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 }
 

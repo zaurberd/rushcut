@@ -226,8 +226,8 @@ struct Job: Identifiable {
 
     var range: (Double, Double)? {
         guard source != nil else { return nil }
-        let a = markIn ?? 0, b = markOut ?? duration
-        guard markIn != nil || markOut != nil, b - a > 0.05 else { return nil }
+        // Both marks, always: one mark alone used to mean "to the end", and cut hours by mistake.
+        guard let a = markIn, let b = markOut, b - a > 0.05 else { return nil }
         return (a, b)
     }
 
@@ -311,17 +311,28 @@ struct Job: Identifiable {
                 if let info { infos[job.clip.source] = info }
             }
             var error: String? = "Исходник не читается: \(job.clip.source)"
+            var clip = job.clip
+            // Start on the keyframe at or before the mark (a second or two earlier at most):
+            // then the piece is copied, not encoded again, in seconds.
+            let src = clip.source, from = clip.start
+            if let k = await Task.detached(operation: { keyframe(atOrBefore: from, in: src) }).value, from - k < 5 {
+                clip.start = k
+                clip.fastCopy = true
+            }
             if let info {
-                error = await cutClip(job.clip, info: info) { p in
-                    Task { @MainActor in Store.shared.setProgress(id, p) }
+                let c = clip
+                error = await Running.$job.withValue(id) {
+                    await cutClip(c, info: info) { p in
+                        Task { @MainActor in Store.shared.setProgress(id, p) }
+                    }
                 }
             }
             // A finished piece leaves the queue: it is in the list of pieces now. A failed one stays, with why.
             if let k = jobs.firstIndex(where: { $0.id == id }) {
-                if let error { jobs[k].state = .failed(error) } else { jobs.remove(at: k) }
+                if let error, !Running.wasStopped(id) { jobs[k].state = .failed(error) } else { jobs.remove(at: k) }
             }
-            if error == nil {
-                var clip = job.clip
+            if error == nil && !Running.wasStopped(id) {
+                clip.fastCopy = false
                 clip.created = Date()
                 if let k = clips.firstIndex(where: { $0.id == clip.id }) { clips[k] = clip } else { clips.insert(clip, at: 0) }
             }
@@ -337,7 +348,10 @@ struct Job: Identifiable {
     /// Pieces waiting or being cut now.
     var cuttingCount: Int { jobs.filter { $0.state == .waiting || $0.state == .running }.count }
 
-    func dismissJob(_ id: UUID) { jobs.removeAll { $0.id == id && $0.state != .running } }
+    /// ✕ on a piece: a waiting or failed one leaves the queue, the one being cut is stopped (its half file goes).
+    func dismissJob(_ id: UUID) {
+        if jobs.first(where: { $0.id == id })?.state == .running { Running.stop(id) } else { jobs.removeAll { $0.id == id } }
+    }
 
     // MARK: library
 
