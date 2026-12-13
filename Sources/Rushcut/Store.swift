@@ -316,9 +316,9 @@ struct Job: Identifiable {
                     Task { @MainActor in Store.shared.setProgress(id, p) }
                 }
             }
+            // A finished piece leaves the queue: it is in the list of pieces now. A failed one stays, with why.
             if let k = jobs.firstIndex(where: { $0.id == id }) {
-                jobs[k].state = error.map { .failed($0) } ?? .done
-                jobs[k].progress = 1
+                if let error { jobs[k].state = .failed(error) } else { jobs.remove(at: k) }
             }
             if error == nil {
                 var clip = job.clip
@@ -334,7 +334,10 @@ struct Job: Identifiable {
         if let k = jobs.firstIndex(where: { $0.id == id }), jobs[k].state == .running { jobs[k].progress = p }
     }
 
-    func clearFinishedJobs() { jobs.removeAll { $0.state == .done } }
+    /// Pieces waiting or being cut now.
+    var cuttingCount: Int { jobs.filter { $0.state == .waiting || $0.state == .running }.count }
+
+    func dismissJob(_ id: UUID) { jobs.removeAll { $0.id == id && $0.state != .running } }
 
     // MARK: library
 

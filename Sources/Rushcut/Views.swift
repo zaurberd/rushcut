@@ -71,7 +71,6 @@ struct Main: View {
                         Button("✕") { store.message = nil }.buttonStyle(.plain)
                     }
                 }
-                Jobs(store: store)
                 Text("Пробел/K — пауза · J/L — назад/вперёд, жми ещё раз — быстрее · ←/→ — кадр, с Shift — секунда · ↑/↓ — 10 с, с Shift — минута · I/O — начало/конец, с Shift — перейти к ним · F — подписать · ⏎ — вырезать · Esc — снять отметки")
                     .font(.system(size: 10)).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -136,32 +135,40 @@ struct Main: View {
     }
 }
 
-struct Jobs: View {
+/// The pieces still being cut: the one now with its bar, the rest waiting, failed ones with why.
+struct Queue: View {
     @ObservedObject var store: Store
 
     var body: some View {
         if !store.jobs.isEmpty {
-            VStack(alignment: .leading, spacing: 3) {
-                HStack {
-                    Text("Очередь").font(.caption).bold()
-                    Spacer()
-                    if store.jobs.contains(where: { $0.state == .done }) {
-                        Button("Убрать готовые") { store.clearFinishedJobs() }.buttonStyle(.link).font(.caption)
-                    }
-                }
-                ForEach(store.jobs.suffix(5)) { j in
-                    HStack(spacing: 8) {
-                        Text(j.clip.fileName).lineLimit(1).font(.caption)
-                        Spacer()
-                        switch j.state {
-                        case .waiting: Text("ждёт").font(.caption).foregroundStyle(.secondary)
-                        case .running: ProgressView(value: j.progress).frame(width: 120)
-                        case .done: Text("готово").font(.caption).foregroundStyle(.green)
-                        case .failed(let e): Text(e).font(.caption).foregroundStyle(.red).lineLimit(2).help(e)
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Режется").font(.caption).bold().foregroundStyle(.secondary)
+                ForEach(store.jobs) { j in
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 6) {
+                            Text(j.clip.note.isEmpty ? j.clip.fileName : j.clip.note).lineLimit(1)
+                            Spacer()
+                            switch j.state {
+                            case .waiting: Text("ждёт").font(.caption).foregroundStyle(.secondary)
+                            case .running: Text("\(Int(j.progress * 100))%").font(.caption).monospacedDigit()
+                            default: EmptyView()
+                            }
+                            if j.state != .running {
+                                Button("✕") { store.dismissJob(j.id) }.buttonStyle(.plain).foregroundStyle(.secondary)
+                                    .help("Убрать из очереди")
+                            }
+                        }
+                        if j.state == .running { ProgressView(value: j.progress) }
+                        if case .failed(let e) = j.state {
+                            Text(e).font(.caption).foregroundStyle(.red).lineLimit(3).help(e)
                         }
                     }
                 }
             }
+            .padding(8)
+            .background(Color.accentColor.opacity(0.08))
+            .cornerRadius(6)
+            .padding(.horizontal, 8)
         }
     }
 }
@@ -173,7 +180,8 @@ struct Sidebar: View {
         VStack(spacing: 0) {
             Picker("", selection: $store.tab) {
                 Text("Записи").tag(0)
-                Text("Куски (\(store.clips.count))").tag(1)
+                let n = store.cuttingCount
+                Text(n > 0 ? "Куски (\(store.clips.count)) · режу \(n)" : "Куски (\(store.clips.count))").tag(1)
             }
             .pickerStyle(.segmented).labelsHidden().padding(8)
             if store.tab == 0 { Sources(store: store) } else { Library(store: store) }
@@ -223,6 +231,7 @@ struct Library: View {
 
     var body: some View {
         VStack(spacing: 6) {
+            Queue(store: store)
             TextField("Поиск по кускам", text: $query).textFieldStyle(.roundedBorder).padding(.horizontal, 8)
             List(shown, selection: $store.selection) { c in
                 ClipRow(clip: c)

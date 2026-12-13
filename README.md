@@ -27,7 +27,7 @@ project one by one is slow. Rushcut turns it into four keys: **I**, **O**, a few
 - **Shuttle like an editor** — J / K / L (press again to go 2×, 4×, 8×, 16×), arrows for frames,
   seconds and minutes. Thumbnails of the whole recording plus a one-minute loupe for exact marks.
 - **Cut in the background** — frame-exact, with the Mac's hardware encoder (HEVC stays HEVC) at a
-  bitrate above the source's. A queue shows progress; you never wait.
+  bitrate above the source's. The queue sits on the left, in the Pieces tab, above the finished pieces; you keep watching and marking while it cuts.
 - **Name it and pick a folder** — the piece is saved as `<what you typed>.mp4` in the folder you
   chose; recent folders are one click away.
 - **Every piece remembers its source** — the recording and the exact moments are kept in the

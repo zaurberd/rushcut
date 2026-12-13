@@ -30,6 +30,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                   marks: marks.flatMap { $0.count == 2 ? ($0[0], $0[1]) : nil })
                 if let tab = env["RUSHCUT_TAB"].flatMap(Int.init) { Store.shared.tab = tab }
                 if let note = env["RUSHCUT_NOTE"] { Store.shared.note = note }
+                if env["RUSHCUT_CUT"] != nil {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 2) { MainActor.assumeIsolated { Store.shared.cut() } }
+                }
             }
         }
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
