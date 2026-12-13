@@ -221,22 +221,25 @@ struct Job: Identifiable {
 
     // MARK: name suggestions
 
-    struct Name { let stem: String; let date: Date }
+    struct Name { let stem: String; let date: Date; let dir: URL }
     /// File names in the target folder (and pieces still in the queue), newest first.
     private(set) var folderNames: [Name] = []
 
     func refreshNames() {
         var names: [Name] = []
         if let folder {
-            let items = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey],
-                                                                       options: [.skipsHiddenFiles])) ?? []
-            for u in items where Self.videoTypes.contains(u.pathExtension.lowercased()) {
+            // Subfolders too: pieces sorted into "Missions/Mandy" still count.
+            let walk = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: [.contentModificationDateKey],
+                                                      options: [.skipsHiddenFiles, .skipsPackageDescendants])
+            while let u = walk?.nextObject() as? URL {
+                guard Self.videoTypes.contains(u.pathExtension.lowercased()) else { continue }
                 let d = (try? u.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
-                names.append(Name(stem: u.deletingPathExtension().lastPathComponent, date: d))
+                names.append(Name(stem: u.deletingPathExtension().lastPathComponent, date: d, dir: u.deletingLastPathComponent()))
             }
         }
         for j in jobs where j.state == .waiting || j.state == .running {
-            names.append(Name(stem: (j.clip.fileName as NSString).deletingPathExtension, date: Date()))
+            names.append(Name(stem: (j.clip.fileName as NSString).deletingPathExtension, date: Date(),
+                              dir: URL(fileURLWithPath: j.clip.file).deletingLastPathComponent()))
         }
         folderNames = names.sorted { $0.date > $1.date }
         objectWillChange.send()
@@ -249,6 +252,13 @@ struct Job: Identifiable {
             return (String(stem[..<r.lowerBound]), n)
         }
         return (stem, nil)
+    }
+
+    /// Where a new piece goes: next to the pieces of the same name ("Mandy 4" joins "Missions/Mandy"),
+    /// otherwise the chosen folder.
+    func folderFor(_ stem: String) -> URL? {
+        let base = Self.split(stem).0.lowercased()
+        return folderNames.first { Self.split($0.stem).0.lowercased() == base }?.dir ?? folder
     }
 
     /// What Tab puts into the note: the name in the folder that starts with what is typed
@@ -336,7 +346,7 @@ struct Job: Identifiable {
             if clip.source != source.path { clip.source = source.path }
         } else {
             let stem = fileStem(text.isEmpty ? "\(source.deletingPathExtension().lastPathComponent) \(timecode(a, frames: false).replacingOccurrences(of: ":", with: "-"))" : text)
-            clip = Clip(file: freeName(stem, in: folder!).path, source: source.path, start: a, end: b, note: text)
+            clip = Clip(file: freeName(stem, in: folderFor(stem) ?? folder!).path, source: source.path, start: a, end: b, note: text)
         }
         jobs.append(Job(clip: clip, replacing: replacing))
         refreshNames()
