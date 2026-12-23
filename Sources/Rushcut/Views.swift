@@ -223,19 +223,43 @@ struct Sources: View {
                 Spacer()
                 Button("Папка…") { store.chooseBrowseFolder() }
             }.padding(.horizontal, 8).padding(.bottom, 6)
-            List(store.browseFiles, id: \.self) { u in
-                let count = store.clips(of: u).count
-                HStack(spacing: 8) {
-                    Text(u.deletingPathExtension().lastPathComponent)
-                        .fontWeight(u == store.source ? .bold : .regular)
-                    Spacer()
-                    if count > 0 { Text("(кусков: \(count))").font(.caption).foregroundStyle(.blue) }
+            // Not a List: its rows have edges that take no clicks. Here the whole row is the button.
+            ScrollView {
+                LazyVStack(spacing: 0) {
+                    ForEach(store.browseFiles, id: \.self) { u in
+                        SourceRow(name: u.deletingPathExtension().lastPathComponent, count: store.clips(of: u).count,
+                                  current: u == store.source) { store.open(u) }
+                    }
                 }
-                .contentShape(Rectangle())
-                .onTapGesture { store.open(u) }
-                .listRowBackground(u == store.source ? Color.accentColor.opacity(0.2) : Color.clear)
             }
+            .background(Color(nsColor: .controlBackgroundColor))
         }
+    }
+}
+
+struct SourceRow: View {
+    let name: String
+    let count: Int
+    let current: Bool
+    let open: () -> Void
+    @State private var hover = false
+
+    var body: some View {
+        let row = Button(action: open) {
+            HStack(spacing: 8) {
+                Text(name).fontWeight(current ? .bold : .regular)
+                Spacer()
+                if count > 0 { Text("(кусков: \(count))").font(.caption).foregroundStyle(.blue) }
+            }
+            .padding(.horizontal, 16).padding(.vertical, 6)
+            .frame(maxWidth: .infinity)
+            .background(current ? Color.accentColor.opacity(0.2) : hover ? Color.primary.opacity(0.06) : .clear)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hover = $0 }
+        // Also with the first click, when another app is in front.
+        if #available(macOS 15, *) { row.allowsWindowActivationEvents(true) } else { row }
     }
 }
 
