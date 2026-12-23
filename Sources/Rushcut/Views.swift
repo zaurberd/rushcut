@@ -71,7 +71,7 @@ struct Main: View {
                         Button("✕") { store.message = nil }.buttonStyle(.plain)
                     }
                 }
-                Text("Пробел/K — пауза · J/L — назад/вперёд, жми ещё раз — быстрее · ←/→ — кадр, с Shift — секунда · ↑/↓ — 10 с, с Shift — минута · I/O — начало/конец, с Shift — перейти к ним · F — подписать · ⏎ — вырезать · Esc — снять отметки")
+                Text("Пробел/K — пауза · L — быстрее, J — медленнее, Shift+J — назад · ←/→ — кадр, с Shift — секунда · ↑/↓ — 10 с, с Shift — минута · I/O — начало/конец, с Shift — перейти к ним · F — подписать · ⏎ — вырезать · Esc — снять отметки")
                     .font(.system(size: 10)).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(10)

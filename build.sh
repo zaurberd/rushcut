@@ -6,6 +6,7 @@ DEST="${1:-$HOME/Applications}"
 APP="$DEST/Rushcut.app"
 swift build -c release
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+rm -f "$APP/Contents/MacOS/Rushcut"   # a running copy keeps its old file
 cp .build/release/Rushcut "$APP/Contents/MacOS/Rushcut"
 if [ ! -f .build/AppIcon.icns ]; then
   set=.build/AppIcon.iconset; mkdir -p "$set"

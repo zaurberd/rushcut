@@ -7,6 +7,7 @@ private let clipColor = Color(red: 0.3, green: 0.7, blue: 1.0)
 struct Overview: View {
     @ObservedObject var store: Store
     @ObservedObject var clock: Clock
+    @GestureState private var dragging = false
 
     var body: some View {
         GeometryReader { geo in
@@ -43,9 +44,13 @@ struct Overview: View {
                 ctx.fill(Path(CGRect(x: x - 1, y: 0, width: 2, height: h)), with: .color(.white))
             }
             .contentShape(Rectangle())
-            .gesture(DragGesture(minimumDistance: 0).onChanged { v in
-                store.seek(Double(v.location.x / w) * len)
-            })
+            .gesture(DragGesture(minimumDistance: 0)
+                .updating($dragging) { _, on, _ in on = true }
+                .onChanged { v in
+                    store.scrub(true)
+                    store.seek(Double(v.location.x / w) * len)
+                })
+            .onChange(of: dragging) { _, on in if !on { store.scrub(false) } }
         }
     }
 }
@@ -56,6 +61,7 @@ struct Loupe: View {
     @ObservedObject var clock: Clock
     let window: Double = 60
     @State private var dragFrom: (Double, CGFloat)?
+    @GestureState private var dragging = false
 
     var body: some View {
         GeometryReader { geo in
@@ -96,12 +102,14 @@ struct Loupe: View {
             }
             .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 0)
+                .updating($dragging) { _, on, _ in on = true }
                 .onChanged { v in
+                    store.scrub(true)
                     if dragFrom == nil { dragFrom = (clock.now, v.startLocation.x) }
                     let (t0, x0) = dragFrom!
                     store.seek(t0 - Double(v.location.x - x0) / px)
-                }
-                .onEnded { _ in dragFrom = nil })
+                })
+            .onChange(of: dragging) { _, on in if !on { dragFrom = nil; store.scrub(false) } }
         }
     }
 }
@@ -116,10 +124,27 @@ struct TimeLabel: View {
                 .font(.system(size: 15, weight: .semibold, design: .monospaced))
             Text("/ " + timecode(store.duration, frames: false))
                 .font(.system(size: 12, design: .monospaced)).foregroundStyle(.secondary)
-            if clock.rate != 0 && clock.rate != 1 {
-                Text(clock.rate > 0 ? "▶︎ ×\(Int(clock.rate))" : "◀︎ ×\(Int(-clock.rate))")
-                    .font(.system(size: 12, weight: .bold)).foregroundStyle(.orange)
+            HStack(spacing: 2) {
+                Text("Скорость").font(.system(size: 12)).foregroundStyle(.secondary).padding(.trailing, 4)
+                ForEach(Store.speeds, id: \.self) { s in
+                    let on = s == clock.speed && clock.rate >= 0
+                    Button { store.setSpeed(s) } label: {
+                        Text("×" + String(format: "%g", s))
+                            .font(.system(size: 14, weight: .bold))
+                            .foregroundStyle(on ? Color.black : .secondary)
+                            .padding(.horizontal, 8).padding(.vertical, 3)
+                            .background(RoundedRectangle(cornerRadius: 5).fill(on ? Color.orange : .secondary.opacity(0.15)))
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+                if clock.rate < 0 {
+                    Text("◀︎ ×" + String(format: "%g", -clock.rate))
+                        .font(.system(size: 14, weight: .bold)).foregroundStyle(.orange).padding(.leading, 4)
+                }
             }
+            .help("L — быстрее, J — медленнее")
+            .fixedSize()
         }
     }
 }

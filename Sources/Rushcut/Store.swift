@@ -6,6 +6,8 @@ import SwiftUI
 @MainActor final class Clock: ObservableObject {
     @Published var now: Double = 0
     @Published var rate: Float = 0
+    /// What play (space) starts with: set by L, J and the speed buttons.
+    @Published var speed: Float = 1
 }
 
 struct Job: Identifiable {
@@ -45,6 +47,8 @@ struct Job: Identifiable {
 
     private var infos: [String: MediaInfo] = [:]
     private var seeking = false
+    private var scrubbing = false
+    private var resumeRate: Float = 0
     private var pendingSeek: Double?
     private var cutting = false
     private var thumbTask: Task<Void, Never>?
@@ -68,7 +72,8 @@ struct Job: Identifiable {
     }
 
     private func tick(_ t: Double) {
-        guard t.isFinite else { return }
+        // Mid-drag or mid-seek the player still reports the old place.
+        guard t.isFinite, !scrubbing, !seeking else { return }
         clock.now = t
         if clock.rate != player.rate { clock.rate = player.rate }
     }
@@ -109,7 +114,7 @@ struct Job: Identifiable {
             if let start { seek(start) }
             return
         }
-        player.pause()
+        rate = 0
         player.replaceCurrentItem(with: nil)
         source = url
         info = nil
@@ -150,6 +155,8 @@ struct Job: Identifiable {
             loading = nil
             let asset = AVURLAsset(url: playURL)
             player.replaceCurrentItem(with: AVPlayerItem(asset: asset))
+            seeking = false
+            pendingSeek = nil
             let resume = start ?? (marks.map { max(0, $0.0 - 2) }) ?? 0
             seek(resume < duration - 1 ? resume : 0)
             makeThumbs(asset, for: url)
@@ -194,26 +201,58 @@ struct Job: Identifiable {
         }
     }
 
-    func togglePlay() { player.rate == 0 ? player.play() : player.pause(); clock.rate = player.rate }
-
-    /// L: forward, faster each press (1, 2, 4, 8, 16). J: the same backwards.
-    func shuttle(_ dir: Float) {
-        let r = player.rate
-        var next: Float
-        if dir > 0 { next = r <= 0 ? 1 : min(r * 2, 16) } else { next = r >= 0 ? -1 : max(r * 2, -16) }
-        if next < 0, player.currentItem?.canPlayReverse != true {
-            seek(clock.now - 5)
-            return
+    /// The speed now; while the playhead is being dragged, the one that comes back on release.
+    private var rate: Float {
+        get { scrubbing ? resumeRate : player.rate }
+        set {
+            if scrubbing { resumeRate = newValue } else { player.rate = newValue }
+            clock.rate = newValue
         }
-        player.rate = next
-        clock.rate = next
     }
 
-    func stop() { player.pause(); clock.rate = 0 }
+    func togglePlay() { rate = rate == 0 ? clock.speed : 0 }
+
+    static let speeds: [Float] = [1, 1.5, 2, 4]
+
+    /// The speed is kept: pausing and playing again goes on with it.
+    func setSpeed(_ s: Float) {
+        clock.speed = s
+        if rate != 0 { rate = s }
+    }
+
+    /// L: play, then faster each press.
+    func faster() {
+        if rate > 0 { setSpeed(Self.speeds.first { $0 > clock.speed } ?? Self.speeds.last!) } else { rate = clock.speed }
+    }
+
+    /// J: slower each press, down to normal.
+    func slower() {
+        setSpeed(Self.speeds.last { $0 < clock.speed } ?? 1)
+    }
+
+    /// Shift+J: backwards, faster each press (1, 2, 4, 8, 16).
+    func backwards() {
+        guard player.currentItem?.canPlayReverse == true else { seek(clock.now - 5); return }
+        rate = rate >= 0 ? -1 : max(rate * 2, -16)
+    }
+
+    func stop() { rate = 0 }
+
+    /// Dragging the playhead: playback waits, so it does not pull the playhead back, and goes on after.
+    func scrub(_ on: Bool) {
+        guard on != scrubbing else { return }
+        if on {
+            resumeRate = player.rate
+            scrubbing = true
+            player.pause()
+        } else {
+            scrubbing = false
+            rate = resumeRate
+        }
+    }
 
     func step(frames: Int) {
-        player.pause()
-        clock.rate = 0
+        rate = 0
         seek(clock.now + Double(frames) / fps)
     }
 
@@ -495,8 +534,8 @@ struct Job: Identifiable {
         let shift = mods.contains(.shift)
         switch e.keyCode {
         case 49, 40: togglePlay()                               // space, K
-        case 38: shuttle(-1)                                    // J
-        case 37: shuttle(1)                                     // L
+        case 38: if shift { backwards() } else { slower() }     // J
+        case 37: faster()                                       // L
         case 34: if shift { if let i = markIn { seek(i) } } else { setIn() }    // I
         case 31: if shift { if let o = markOut { seek(o) } } else { setOut() }  // O
         case 123: if shift { nudge(-1) } else { step(frames: -1) }             // ←
