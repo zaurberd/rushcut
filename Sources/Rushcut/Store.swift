@@ -533,7 +533,8 @@ struct Job: Identifiable {
         if mods.contains(.command) || mods.contains(.control) { return false }
         let shift = mods.contains(.shift)
         switch e.keyCode {
-        case 49, 40: togglePlay()                               // space, K
+        case 49: togglePlay()                                   // space
+        case 40: setSpeed(1)                                    // K: normal speed
         case 38: if shift { backwards() } else { slower() }     // J
         case 37: faster()                                       // L
         case 34: if shift { if let i = markIn { seek(i) } } else { setIn() }    // I

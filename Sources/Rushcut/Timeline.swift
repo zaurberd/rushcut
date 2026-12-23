@@ -143,7 +143,7 @@ struct TimeLabel: View {
                         .font(.system(size: 14, weight: .bold)).foregroundStyle(.orange).padding(.leading, 4)
                 }
             }
-            .help("L — быстрее, J — медленнее")
+            .help("L — быстрее, J — медленнее, K — ×1")
             .fixedSize()
         }
     }

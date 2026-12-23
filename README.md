@@ -24,7 +24,7 @@ project one by one is slow. Rushcut turns it into four keys: **I**, **O**, a few
 
 ## Features
 
-- **Shuttle like an editor** — L faster, J slower (1×, 1.5×, 2×, 4×), K pause, arrows for frames,
+- **Shuttle like an editor** — L faster, J slower (1×, 1.5×, 2×, 4×), K back to 1×, arrows for frames,
   seconds and minutes. Thumbnails of the whole recording plus a one-minute loupe for exact marks.
 - **Cut in the background** — frame-exact, with the Mac's hardware encoder (HEVC stays HEVC) at a
   bitrate above the source's. The queue sits on the left, in the Pieces tab, above the finished pieces; you keep watching and marking while it cuts.
@@ -48,7 +48,8 @@ project one by one is slow. Rushcut turns it into four keys: **I**, **O**, a few
 
 | Key | Action |
 | --- | --- |
-| `Space` / `K` | play / pause |
+| `Space` | play / pause |
+| `K` | back to normal speed |
 | `L` / `J` | faster / slower: 1×, 1.5×, 2×, 4× (kept after a pause) |
 | `Shift` + `J` | play backward, press again to go faster |
 | `←` / `→` | one frame (with `Shift`: one second) |
